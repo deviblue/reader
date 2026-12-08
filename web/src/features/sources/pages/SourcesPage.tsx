@@ -109,8 +109,18 @@ export function SourcesPage() {
       runtime.api.acquireSource(selectedSourceId, ref, option),
     onError: (reason) => notify(reason instanceof Error ? reason.message : '加入书架失败', { kind: 'error' }),
   });
-  const grouped =
-    searchState !== 'idle' && !(selectedSource?.descriptor?.builtin && selectedSource.sourceType === 'local');
+  /**
+   * The local library is one catalogue and has no alternative sources to choose
+   * between, so its result rows carry 加入书架 themselves (like 发现's rows) instead
+   * of hiding it behind a 「N 条书源」 sheet that could only ever list the one source.
+   *
+   * The check reads `pluginId`, not `descriptor.builtin`: an instance's descriptor is
+   * the provider's own object and carries no `builtin` flag (that flag is added only
+   * by `/sources/types`), so reading it made *every* source — local included — take
+   * the grouped path.
+   */
+  const localSource = selectedSource?.pluginId === 'reader.local';
+  const grouped = searchState !== 'idle' && !localSource;
   const results = groupSourceResults(catalogPage?.items ?? [], grouped);
   const activeGroup = results.find((group) => group.key === resultGroupKey);
   const canResume =

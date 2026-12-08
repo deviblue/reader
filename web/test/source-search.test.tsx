@@ -19,7 +19,10 @@ const source = {
   sourceType: 'local',
   enabled: true,
   isDefault: true,
-  descriptor: { label: '本地书库', builtin: true, capabilities: ['search'] },
+  // An instance's descriptor is the provider's own object; `builtin` is added only by
+  // `/sources/types`. Reading it here is what the grouped-vs-row check used to do, and
+  // it silently turned every source — local included — into a 「N 条书源」 sheet.
+  descriptor: { label: '本地书库', capabilities: ['search'] },
 };
 const searchSource = vi.fn(async function* (
   _id: string,
@@ -112,6 +115,16 @@ describe.each([
     await settle();
     expect(root.textContent).toContain('找到的书');
     expectReady();
+  });
+
+  it.runIf(Page === SourcesPage)('puts 加入书架 on the row for the local library', async () => {
+    await paint();
+    await submit();
+    await settle();
+    expect(root.textContent).toContain('找到的书');
+    // One catalogue, nothing to choose between: the action belongs on the row.
+    expect(root.textContent).toContain('加入书架');
+    expect(root.textContent).not.toContain('条书源');
   });
 
   it('clears busy after empty results', async () => {
