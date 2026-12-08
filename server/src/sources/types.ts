@@ -90,6 +90,15 @@ export interface BrowseRequest {
   readonly ref?: string;
   readonly cursor?: string;
   readonly limit?: number;
+  /**
+   * How to order the entries inside a level.
+   *
+   * A hint, not a contract: a provider that cannot order its catalogue ignores it
+   * (an OPDS feed's order is the remote server's). The local library honours both,
+   * which is what lets 发现 offer 按修改时间 on a folder of 38000 files.
+   */
+  readonly sort?: 'title' | 'mtime';
+  readonly order?: 'asc' | 'desc';
 }
 
 export interface SearchRequest {
@@ -140,6 +149,14 @@ export interface CatalogEntry {
   readonly coverRef?: string;
   readonly language?: string;
   readonly publishedAt?: string;
+  /**
+   * When the file behind this entry last changed on disk, in ms.
+   *
+   * Optional because only a source that reads a local index knows it — a remote
+   * catalogue has no file to stat. Clients draw it when present and say nothing
+   * when it is absent, rather than showing a 1970 timestamp for a network source.
+   */
+  readonly updatedAt?: number;
   readonly latestChapter?: string;
   readonly sourceName?: string;
   readonly options?: readonly AcquisitionOption[];

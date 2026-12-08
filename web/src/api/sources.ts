@@ -39,6 +39,8 @@ export interface SourceEntry {
   coverUrl?: string;
   /** The cover as a resource of this entry, fetched through the server (see `sourceCoverUrl`). */
   coverRef?: string;
+  /** When the file behind this entry last changed on disk, in ms. Only a local library knows it. */
+  updatedAt?: number;
   ref: string;
   title: string;
   authors?: string[];

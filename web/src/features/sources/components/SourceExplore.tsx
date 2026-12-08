@@ -13,6 +13,7 @@ import { Button, Callout, Icon } from '../../../ui/toolkit.tsx';
 import { SourceBookDetailSheet } from './SourceBookDetailSheet.tsx';
 import { BookMetadataSheet } from '../../../ui/book-metadata-sheet.tsx';
 import { ChangeCoverSheet, type CoverBook } from '../../../ui/change-cover-sheet.tsx';
+import { formatDate } from '../../../lib/format.ts';
 
 /** What a scan found, in the words of ui.md §4: what changed, or that nothing did. */
 export function describeScan(result: LibraryScanResult): string {
@@ -29,6 +30,32 @@ export function describeScan(result: LibraryScanResult): string {
 interface Crumb {
   ref?: string;
   title: string;
+}
+
+/**
+ * How 发现 can order a folder.
+ *
+ * 默认 asks the catalogue for *nothing* rather than naming an order: the library's
+ * own order is what every reader has always seen, and a sort nobody asked for would
+ * silently reorder the screen. The rest map onto the two keys a local index can
+ * order by — the file's mtime on disk, and the title.
+ */
+const SORTS = [
+  { value: 'default', label: '默认排序' },
+  { value: 'mtime-desc', label: '最近修改' },
+  { value: 'mtime-asc', label: '最早修改' },
+  { value: 'title-asc', label: '书名 A → Z' },
+  { value: 'title-desc', label: '书名 Z → A' },
+] as const;
+type SortValue = (typeof SORTS)[number]['value'];
+
+/** The catalogue query a sort value means; 默认 is the absence of one. */
+function sortQuery(value: SortValue): { sort?: 'title' | 'mtime'; order?: 'asc' | 'desc' } {
+  if (value === 'default') return {};
+  return {
+    sort: value.startsWith('title') ? 'title' : 'mtime',
+    order: value.endsWith('asc') ? 'asc' : 'desc',
+  };
 }
 
 const coverUrl = (sourceId: string, entry: SourceEntry) =>
@@ -69,6 +96,19 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
     sources[0];
   const selectedId = selected?.id ?? '';
   const layout = useSettingsStore((state) => state.settings.exploreLayout);
+  // The sort lives in the address (?sort=) beside ?source=, for the same reason: a
+  // reload keeps it, and a link to 按修改时间 is a link someone else can open.
+  const sortValue = (SORTS.find((item) => item.value === params.get('sort'))?.value ?? 'default') as SortValue;
+  const setSort = (value: SortValue) =>
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (value === 'default') next.delete('sort');
+        else next.set('sort', value);
+        return next;
+      },
+      { replace: true },
+    );
   // The local library is the one source a reader can add files to from here.
   const local = selected?.pluginId === 'reader.local';
   const admin = useAuthStore((state) => state.verifiedUser?.role === 'admin');
@@ -94,7 +134,10 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
     setError('');
     setFilter('');
     try {
-      const next = await runtime.api.sourceCatalog(selectedId, ref ? { ref } : {});
+      const next = await runtime.api.sourceCatalog(selectedId, {
+        ...(ref ? { ref } : {}),
+        ...sortQuery(sortValue),
+      });
       if (epoch.current !== run) return;
       setPage(next);
       setTrail([...crumbs, { ...(ref ? { ref } : {}), title: next.title || (crumbs.length ? '…' : '发现') }]);
@@ -168,6 +211,7 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
       const next = await runtime.api.sourceCatalog(selectedId, {
         ...(current?.ref ? { ref: current.ref } : {}),
         cursor: page.nextCursor,
+        ...sortQuery(sortValue),
       });
       if (epoch.current !== run) return;
       const seen = new Set(page.items.map((entry) => entry.ref));
@@ -196,6 +240,15 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
       ++epoch.current;
     };
   }, [selectedId]);
+  // Changing the sort re-reads the level being shown rather than walking back to the
+  // root: the reader is looking at a folder, and 按修改时间 is a question about that
+  // folder. `appliedSort` keeps the mount render from firing a second fetch.
+  const appliedSort = useRef<SortValue>(sortValue);
+  useEffect(() => {
+    if (appliedSort.current === sortValue) return;
+    appliedSort.current = sortValue;
+    if (selectedId) void open(trail.slice(0, -1), current?.ref);
+  }, [sortValue]);
   const detailQuery = useQuery({
     queryKey: ['source-detail', runtime.api.baseUrl, selectedId, detail?.ref],
     queryFn: () => runtime.api.sourceDetail(selectedId, detail!.ref),
@@ -300,6 +353,22 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
               <span>文件管理</span>
             </Link>
           )}
+          {local && (
+            <label className="button explore-sort" title="排序方式">
+              <select
+                aria-label="排序方式"
+                value={sortValue}
+                disabled={busy}
+                onChange={(event) => setSort(event.currentTarget.value as SortValue)}
+              >
+                {SORTS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="segmented explore-layout" role="group" aria-label="布局">
             {(
               [
@@ -387,7 +456,10 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
                   >
                     <LazyCover url={coverUrl(selectedId, entry)} title={entry.title} />
                     <strong>{entry.title}</strong>
-                    <small>{entry.authors?.join(' / ') || '作者未知'}</small>
+                    <small>
+                      {entry.authors?.join(' / ') || '作者未知'}
+                      {entry.updatedAt ? ` · ${formatDate(entry.updatedAt)}` : ''}
+                    </small>
                   </button>
                   {action(entry, true)}
                 </article>
@@ -402,6 +474,7 @@ export function SourceExplore({ sources }: { sources: SourceInstance[] }) {
                     <strong>{entry.title}</strong>
                     <small>
                       {entry.authors?.join(' / ') || '作者未知'}
+                      {entry.updatedAt ? ` · ${formatDate(entry.updatedAt)}` : ''}
                       {entry.latestChapter ? ` · ${entry.latestChapter}` : ''}
                     </small>
                     {entry.description && <p>{entry.description}</p>}

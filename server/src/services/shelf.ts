@@ -32,6 +32,19 @@ export interface BookDto {
    */
   updatedAt: number;
   /**
+   * When the file behind the book last changed on the filesystem (ms).
+   *
+   * Not the same question as `updatedAt`, which moves whenever the indexer rewrites
+   * the row: a library's first scan writes every row inside the same minute, so a
+   * list ordered by `updatedAt` says nothing about what actually changed on disk —
+   * it only says what was indexed last. `book_files.mtime_ms` is the disk's answer,
+   * and it is what 按修改时间 sorts and shows.
+   *
+   * `null` for a book with no live file (a chapter publication, or a book whose
+   * files all vanished); those sort after every book that has one.
+   */
+  fileMtime: number | null;
+  /**
    * When this account first saw the book.
    *
    * Exposed because the client sorts its own cached shelf while offline, and a
@@ -85,6 +98,8 @@ interface BookRow {
   page_count: number | null;
   source: string;
   updated_at: number;
+  /** Newest `book_files.mtime_ms` behind this book; selected only by `list`. */
+  file_mtime?: number | null;
 }
 
 export const READING_STATES = ['reading', 'want', 'finished'] as const;
@@ -107,6 +122,19 @@ const READING_STATE = `CASE
 const BOOK_COLUMNS = `id, identifier, content_hash, format, title, author, publisher, language, isbn,
   description, series, series_index, tags, pubdate, cover_path, file_size, page_count, source, updated_at`;
 
+/**
+ * The disk's timestamp for a book: the newest `mtime_ms` of its live files.
+ *
+ * A correlated subquery rather than a join because a book may span several files
+ * (a novel in volumes) and joining would duplicate the row and inflate `COUNT(*)`
+ * in the same statement. `idx_files_book` makes each lookup an index seek, so this
+ * costs one seek per row returned — the LIMIT bounds it to a page.
+ *
+ * `MAX` and not `MIN`: a book edited today is "changed today" even if one of its
+ * volumes is untouched since 2019.
+ */
+const FILE_MTIME = `(SELECT MAX(f.mtime_ms) FROM book_files f WHERE f.book_id = b.id AND f.missing = 0)`;
+
 export interface ListOptions {
   /** Internal publication filtering; applied before pagination for OPDS. */
   fileFormats?: string[];
@@ -115,7 +143,7 @@ export interface ListOptions {
   series?: string;
   tag?: string;
   format?: string;
-  sort?: 'title' | 'author' | 'added' | 'updated';
+  sort?: 'title' | 'author' | 'added' | 'updated' | 'mtime';
   order?: 'asc' | 'desc';
   /**
    * Restrict the list to books that have a file inside this folder.
@@ -283,7 +311,7 @@ export class ShelfService {
     }
     const order = options.order === 'asc' ? 'ASC' : 'DESC';
     const sort = options.sort ?? 'added';
-    if (!['title', 'author', 'added', 'updated'].includes(sort)) throw badRequest('invalid sort');
+    if (!['title', 'author', 'added', 'updated', 'mtime'].includes(sort)) throw badRequest('invalid sort');
     /*
      * `updated` asks two different questions in the two scopes, and the shelf's is
      * the one the client calls 最近阅读.
@@ -300,6 +328,9 @@ export class ShelfService {
       title: 'b.title',
       author: 'b.author',
       added: 'ub.added_at',
+      // `mtime` is the disk's answer and means the same thing in both scopes: when the
+      // file last changed. It is the one sort that does not need the shelf join.
+      mtime: FILE_MTIME,
       updated: library ? 'b.updated_at' : `COALESCE(rp.updated_at, 0) ${order}, ub.added_at`,
     }[sort];
     const whereSql = where.join(' AND ');
@@ -332,7 +363,7 @@ export class ShelfService {
     const rows = this.db.all<BookRow>(
       `SELECT ${BOOK_COLUMNS.split(',')
         .map((c) => `b.${c.trim()}`)
-        .join(', ')}, ub.added_at${shelfColumn}
+        .join(', ')}, ub.added_at, ${FILE_MTIME} AS file_mtime${shelfColumn}
        FROM books b ${join}
        WHERE ${whereSql}
        ORDER BY ${orderColumn} ${order}, b.title ASC
@@ -472,6 +503,9 @@ export class ShelfService {
       source: effective.source,
       manualFields: appliedFields,
       updatedAt: row.updated_at,
+      // Only `list` projects it; a single-book lookup answers `null` rather than
+      // running the subquery twice for a field one screen sorts on.
+      fileMtime: row.file_mtime ?? null,
       // A row read outside `list` (a single-book lookup) has no `user_books`
       // join, so the fallback is the book's own timestamp rather than 0 — a zero
       // would sort every such book to the bottom of "最近入库".

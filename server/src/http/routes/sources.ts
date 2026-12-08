@@ -121,7 +121,12 @@ export function registerSourceRoutes(app: FastifyInstance, ctx: AppContext): voi
   app.get('/api/v1/sources/:id/browse', { preHandler: auth }, async (request, reply) => {
     const user = currentUser(request);
     const { id } = request.params as { id: string };
-    const q = request.query as { ref?: string; cursor?: string; limit?: string };
+    const q = request.query as { ref?: string; cursor?: string; limit?: string; sort?: string; order?: string };
+    // An allowlist rather than pass-through: an unknown sort reaches the provider
+    // as a value it never agreed to handle, and one provider throwing on it would
+    // turn a typo in a URL into a failed catalogue.
+    const sort = q.sort === 'mtime' || q.sort === 'title' ? q.sort : undefined;
+    const order = q.order === 'asc' || q.order === 'desc' ? q.order : undefined;
     return withSignal(request, reply, (signal) =>
       host.browse(
         user.id,
@@ -130,6 +135,8 @@ export function registerSourceRoutes(app: FastifyInstance, ctx: AppContext): voi
           ref: parameter(q.ref, 'ref'),
           cursor: parameter(q.cursor, 'cursor'),
           limit: pageLimit(q.limit),
+          ...(sort ? { sort } : {}),
+          ...(order ? { order } : {}),
         },
         signal,
       ),

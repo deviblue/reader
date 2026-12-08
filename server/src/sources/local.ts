@@ -14,7 +14,7 @@ const listed = (book: BookDto & { shelfState?: 'on' | 'off' }): CatalogEntry =>
   entry({ ...book, coverVersion: book.coverUrl ? (/[?&]v=([^&]+)/.exec(book.coverUrl)?.[1] ?? 'cover') : null });
 
 function entry(
-  book: Pick<BookDto, 'id' | 'title' | 'author' | 'description' | 'format'> & {
+  book: Pick<BookDto, 'id' | 'title' | 'author' | 'description' | 'format' | 'fileMtime'> & {
     coverVersion: string | null;
     shelfState?: 'on' | 'off';
   },
@@ -26,6 +26,10 @@ function entry(
     // Versioned like the shelf's `coverUrl` (?v=): the cover response is cached for a day,
     // so a cover changed with 换封面 must arrive under a new address to be seen.
     description: book.description,
+    // The disk's timestamp, so 发现 can show and sort by it: the index's own
+    // `updated_at` records when the row was written, which for a fresh library is
+    // the same minute for every book.
+    ...(book.fileMtime ? { updatedAt: book.fileMtime } : {}),
     ...(book.coverVersion ? { coverRef: `${COVER_REF}@${book.coverVersion}` } : {}),
     // A book already on the caller's shelf says which one, so a client offers 阅读 rather than 加入书架.
     options: [{ id: 'read', label: '加入书架', available: true }],
@@ -36,7 +40,9 @@ function entry(
 export function createLocalProvider(db: Db, shelf: () => ShelfService, dataDir: string): SourceProvider {
   const detail = async (_ctx: unknown, ref: string): Promise<CatalogEntry> => {
     const row = db.get<BookDto>(
-      `SELECT id, title, author, description, format FROM books b
+      `SELECT b.id, b.title, b.author, b.description, b.format,
+        (SELECT MAX(f.mtime_ms) FROM book_files f WHERE f.book_id = b.id AND f.missing = 0) AS fileMtime
+       FROM books b
        WHERE b.id = ? AND EXISTS (SELECT 1 FROM book_files f WHERE f.book_id = b.id AND f.missing = 0)`,
       ref,
     );
@@ -67,6 +73,12 @@ export function createLocalProvider(db: Db, shelf: () => ShelfService, dataDir: 
         direct: true,
         page: page(request.cursor),
         pageSize: request.limit ?? 40,
+        // No sort asked for means the library's own order, unchanged: sending a
+        // default here would silently reorder 发现 for every client that never
+        // asked to sort.
+        ...(request.sort
+          ? { sort: request.sort, order: request.order === 'asc' ? ('asc' as const) : ('desc' as const) }
+          : {}),
       });
       const folders = request.cursor ? [] : shelf().folders(path);
       return {

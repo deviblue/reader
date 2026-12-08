@@ -14,6 +14,7 @@ import type {
   SourceProvider,
   SourceStorage,
   CredentialStore,
+  BrowseRequest,
   SearchRequest,
 } from '../sources/types.ts';
 import { FileAcquisitions } from '../sources/acquisitions.ts';
@@ -263,12 +264,7 @@ export class SourceHost {
     });
   }
 
-  async browse(
-    userId: string,
-    id: string,
-    request: { ref?: string; cursor?: string; limit?: number },
-    signal?: AbortSignal,
-  ) {
+  async browse(userId: string, id: string, request: BrowseRequest, signal?: AbortSignal) {
     return this.call(
       userId,
       id,

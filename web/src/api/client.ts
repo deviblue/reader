@@ -492,12 +492,14 @@ export class ReaderApi {
   }
   async sourceCatalog(
     id: string,
-    query: { ref?: string; cursor?: string } = {},
+    query: { ref?: string; cursor?: string; sort?: 'title' | 'mtime'; order?: 'asc' | 'desc' } = {},
     options: RequestOptions = {},
   ): Promise<SourcePage> {
     const params = new URLSearchParams();
     if (query.ref) params.set('ref', query.ref);
     if (query.cursor) params.set('cursor', query.cursor);
+    if (query.sort) params.set('sort', query.sort);
+    if (query.order) params.set('order', query.order);
     return this.get(`/api/v1/sources/${encodeURIComponent(id)}/browse?${params}`, options);
   }
   async *searchSource(
